@@ -1,0 +1,116 @@
+# -*- coding: utf-8 -*-
+"""
+Clasificador de Distancia Mínima (Nearest Mean)
+Dataset: Iris.csv
+Validaciones: Hold-Out (70/30) y 10-Fold Cross-Validation
+Métrica: Accuracy
+"""
+
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+from dataclasses import dataclass
+from sklearn.model_selection import train_test_split, StratifiedKFold
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import accuracy_score, confusion_matrix
+
+# ======================
+# Carga del dataset Iris
+# ======================
+df = pd.read_csv("Iris.csv")
+
+# Detectar columna objetivo (species)
+target_col_candidates = [c for c in df.columns if c.lower() in ("species", "class", "target", "label")]
+target_col = target_col_candidates[0] if target_col_candidates else df.columns[-1]
+
+# Eliminar columnas tipo ID
+drop_cols = [c for c in df.columns if c.lower() in ("id", "index")]
+X = df.drop(columns=drop_cols + [target_col])
+y = df[target_col].astype(str)
+
+# ==========================================
+# Implementación: Clasificador de Distancia Mínima
+# ==========================================
+@dataclass
+class MinimumDistanceClassifier:
+    scaler: StandardScaler = None
+    class_means_: dict = None
+    classes_: np.ndarray = None
+
+    def fit(self, X, y):
+        self.scaler = StandardScaler()
+        Xs = self.scaler.fit_transform(X)
+        self.classes_ = np.unique(y)
+        self.class_means_ = {c: Xs[y == c].mean(axis=0) for c in self.classes_}
+        return self
+
+    def predict(self, X):
+        Xs = self.scaler.transform(X)
+        means_matrix = np.vstack([self.class_means_[c] for c in self.classes_])
+        dists = np.sqrt(((Xs[:, None, :] - means_matrix[None, :, :]) ** 2).sum(axis=2))
+        idx = dists.argmin(axis=1)
+        return self.classes_[idx]
+
+# =======================
+# 1) Hold-Out (70 / 30)
+# =======================
+X_train, X_test, y_train, y_test = train_test_split(
+    X.values, y.values, test_size=0.30, random_state=42, stratify=y.values
+)
+
+clf = MinimumDistanceClassifier().fit(X_train, y_train)
+y_pred_holdout = clf.predict(X_test)
+acc_holdout = accuracy_score(y_test, y_pred_holdout)
+cm_holdout = confusion_matrix(y_test, y_pred_holdout, labels=clf.classes_)
+
+print("==============================================")
+print("Resultados - Hold-Out 70/30")
+print("==============================================")
+print(f"Accuracy: {acc_holdout:.4f}")
+
+# ==========================
+# 2) 10-Fold Cross Validation
+# ==========================
+skf = StratifiedKFold(n_splits=10, shuffle=True, random_state=42)
+cv_accuracies = []
+cm_sum = np.zeros((len(clf.classes_), len(clf.classes_)), dtype=int)
+
+for train_idx, test_idx in skf.split(X.values, y.values):
+    Xtr, Xte = X.values[train_idx], X.values[test_idx]
+    ytr, yte = y.values[train_idx], y.values[test_idx]
+    model = MinimumDistanceClassifier().fit(Xtr, ytr)
+    yhat = model.predict(Xte)
+    cv_accuracies.append(accuracy_score(yte, yhat))
+    cm_sum += confusion_matrix(yte, yhat, labels=model.classes_)
+
+acc_cv_mean = np.mean(cv_accuracies)
+acc_cv_std = np.std(cv_accuracies)
+
+print("\n==============================================")
+print("Resultados - 10-Fold Cross-Validation")
+print("==============================================")
+print(f"Accuracy promedio: {acc_cv_mean:.4f}")
+print(f"Desviación estándar: {acc_cv_std:.4f}")
+
+# =====================================
+# Graficar matrices de confusión
+# =====================================
+plt.figure(figsize=(12, 5))
+
+plt.subplot(1, 2, 1)
+sns.heatmap(cm_holdout, annot=True, fmt='d', cmap='Blues',
+            xticklabels=clf.classes_, yticklabels=clf.classes_)
+plt.title(f"Hold-Out (70/30)\nAccuracy = {acc_holdout:.2f}")
+plt.xlabel("Predicción")
+plt.ylabel("Verdadero")
+
+plt.subplot(1, 2, 2)
+sns.heatmap(cm_sum, annot=True, fmt='d', cmap='Greens',
+            xticklabels=clf.classes_, yticklabels=clf.classes_)
+plt.title(f"10-Fold Cross-Validation\nAccuracy promedio = {acc_cv_mean:.2f}")
+plt.xlabel("Predicción")
+plt.ylabel("Verdadero")
+
+plt.tight_layout()
+plt.show()
